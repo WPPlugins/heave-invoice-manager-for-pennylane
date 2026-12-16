@@ -136,6 +136,10 @@ final class Pennylane_Sync_Admin_Order {
 					<?php endif; ?>
 				<?php else : ?>
 					<span class="isp-badge isp-badge--warn"><?php esc_html_e( 'No invoice linked', 'heave-invoice-manager-for-pennylane' ); ?></span>
+					<?php $auto = Pennylane_Sync_Auto_Creator::status_message( $order ); ?>
+					<?php if ( '' !== $auto ) : ?>
+						<br /><small class="isp-email-skip"><?php echo esc_html( $auto ); ?></small>
+					<?php endif; ?>
 				<?php endif; ?>
 			</p>
 
@@ -184,7 +188,8 @@ final class Pennylane_Sync_Admin_Order {
 
 	/**
 	 * AJAX: create a DRAFT invoice in Pennylane for one paid order that has
-	 * none (ADR 0009). Sent only after a browser confirmation. The response
+	 * none (ADR 0009). Sent only after a browser confirmation, for one order
+	 * or for each order of a dashboard batch (ADR 0014). The response
 	 * mirrors the draft fields of the fetch AJAX so the UI can offer
 	 * “Finalize” straight away.
 	 */
@@ -207,6 +212,7 @@ final class Pennylane_Sync_Admin_Order {
 		if ( is_wp_error( $invoice ) ) {
 			wp_send_json_error( array( 'message' => $invoice->get_error_message() ) );
 		}
+		Pennylane_Sync_Auto_Creator::mark_created_manually( $order );
 
 		$check = Pennylane_Sync_Finalizer::amount_check( $invoice, $order );
 		$raw   = $invoice['currency_amount'] ?? ( $invoice['amount'] ?? null );

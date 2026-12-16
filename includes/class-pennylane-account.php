@@ -57,8 +57,13 @@ final class Pennylane_Sync_Account {
 		if ( ! is_user_logged_in() ) {
 			return;
 		}
-		// Only the owner (or staff) views this template, but guard anyway.
 		if ( ! $order instanceof \WC_Order || ! $this->is_expected( $order ) ) {
+			return;
+		}
+		// The order-received page can be viewed by a logged-in non-owner holding
+		// the order key: the proxy would refuse them, so show nothing.
+		$is_owner = (int) $order->get_customer_id() === get_current_user_id();
+		if ( ! $is_owner && ! current_user_can( 'manage_woocommerce' ) ) {
 			return;
 		}
 

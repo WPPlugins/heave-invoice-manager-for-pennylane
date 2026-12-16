@@ -133,11 +133,11 @@
 				nPay++;
 			}
 		} );
-		let html = A.tile( rows.length, t.tiles.analysed, 'info' ) + A.tile( n, t.tiles.withIssues, n ? 'err' : 'ok' );
+		let html = A.tile( rows.length, t.tiles.analysed ) + A.tile( n, t.tiles.withIssues, 'err' );
 		if ( nPay ) {
-			html += A.tile( A.money( gross ), A.sprintf( t.tiles.collected, nPay ), 'info' )
-				+ A.tile( A.money( fees ), t.tiles.fees, 'warn' )
-				+ A.tile( A.money( gross - fees ), t.tiles.net, 'ok' );
+			html += A.tile( A.money( gross ), A.sprintf( t.tiles.collected, nPay ) )
+				+ A.tile( A.money( fees ), t.tiles.fees )
+				+ A.tile( A.money( gross - fees ), t.tiles.net );
 		}
 		tilesEl.innerHTML = html;
 	}

@@ -84,8 +84,9 @@ final class Pennylane_Sync_Api_Client {
 
 		$args = array(
 			'method'    => $method,
-			'timeout'   => 20,
-			'sslverify' => true,
+			'timeout'     => 20,
+			'sslverify'   => true,
+			'redirection' => 0, // The API never redirects; never relay the bearer token elsewhere.
 			'headers'   => array(
 				'Authorization' => 'Bearer ' . $this->token,
 				'Accept'        => 'application/json',

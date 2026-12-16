@@ -48,14 +48,42 @@ final class Pennylane_Sync_Order_Matcher {
 			return 0;
 		}
 
-		$meta_key = Pennylane_Sync_Settings::order_meta_key();
+		$matches = self::meta_holders( $reference );
 
-		// The formatted order number only exists as order meta: a meta lookup
-		// is the only way to resolve it (ids only, WC order query so it uses
-		// the HPOS meta table when enabled). Limit 2 detects duplicates.
-		$ids = wc_get_orders(
+		if ( count( $matches ) > 1 ) {
+			self::log( sprintf( 'Reference %s is shared by several orders: no invoice linked.', $reference ) );
+			return 0;
+		}
+		if ( 1 !== count( $matches ) ) {
+			return 0;
+		}
+
+		// An order without the meta resolves its reference through the composed
+		// order number (see reference_for_order()). If such an order carries the
+		// same string, the reference is ambiguous even though the meta is unique.
+		$other = self::other_reference_holder( $reference, $matches[0] );
+		if ( $other > 0 ) {
+			self::log( sprintf( 'Reference %s is also the order number of order #%d: no invoice linked.', $reference, $other ) );
+			return 0;
+		}
+		return $matches[0];
+	}
+
+	/**
+	 * Ids of the orders whose configured meta strictly equals the reference
+	 * (up to three, enough to detect duplicates).
+	 *
+	 * The formatted order number only exists as order meta: a meta lookup is
+	 * the only way to resolve it (ids only, WC order query so it uses the HPOS
+	 * meta table when enabled).
+	 *
+	 * @return int[]
+	 */
+	private static function meta_holders( string $reference ): array {
+		$meta_key = Pennylane_Sync_Settings::order_meta_key();
+		$ids      = wc_get_orders(
 			array(
-				'limit'      => 2,
+				'limit'      => 3,
 				'return'     => 'ids',
 				'meta_query' => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
 					array(
@@ -73,12 +101,37 @@ final class Pennylane_Sync_Order_Matcher {
 				$matches[] = (int) $id;
 			}
 		}
+		return $matches;
+	}
 
-		if ( count( $matches ) > 1 ) {
-			self::log( sprintf( 'Reference %s is shared by several orders: no invoice linked.', $reference ) );
-			return 0;
+	/**
+	 * Id of an order other than $exclude_id that also claims this reference:
+	 * another order carrying it in the configured meta, or an order without
+	 * the meta whose composed order number is the reference (the fallback of
+	 * reference_for_order()). 0 when the reference belongs to one order only.
+	 *
+	 * Two orders must never share a reference: the invoice would be served to
+	 * the wrong customer. Every link path checks this through
+	 * invoice_matches_order().
+	 */
+	public static function other_reference_holder( string $reference, int $exclude_id ): int {
+		foreach ( self::meta_holders( $reference ) as $id ) {
+			if ( $id !== $exclude_id ) {
+				return $id;
+			}
 		}
-		return 1 === count( $matches ) ? $matches[0] : 0;
+		if ( ctype_digit( $reference ) ) {
+			$id = (int) $reference;
+			if ( $id > 0 && $id !== $exclude_id ) {
+				$order = wc_get_order( $id );
+				if ( $order instanceof \WC_Order
+					&& '' === trim( (string) $order->get_meta( Pennylane_Sync_Settings::order_meta_key() ) )
+					&& trim( (string) $order->get_order_number() ) === $reference ) {
+					return $id;
+				}
+			}
+		}
+		return 0;
 	}
 
 	/**
@@ -95,7 +148,11 @@ final class Pennylane_Sync_Order_Matcher {
 			return false;
 		}
 		$reference = isset( $invoice['external_reference'] ) ? trim( (string) $invoice['external_reference'] ) : '';
-		return '' !== $reference && self::reference_for_order( $order ) === $reference;
+		if ( '' === $reference || self::reference_for_order( $order ) !== $reference ) {
+			return false;
+		}
+		// The reference must belong to this order alone (meta or composed number).
+		return 0 === self::other_reference_holder( $reference, $order->get_id() );
 	}
 
 	/**

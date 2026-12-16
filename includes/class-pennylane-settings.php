@@ -32,6 +32,11 @@ final class Pennylane_Sync_Settings {
 			'retention_days'    => 30,
 			'notify_email'      => get_option( 'admin_email' ),
 			'finalize_drafts'   => false,
+			// Who creates the invoices (ADR 0014): 'pennylane' (its WooCommerce
+			// connection) or 'plugin' (draft created when an order is paid).
+			'invoice_creation'  => 'pennylane',
+			// When 'plugin' was turned on: older orders are never auto-invoiced.
+			'auto_create_since' => 0,
 		);
 	}
 
@@ -111,6 +116,9 @@ final class Pennylane_Sync_Settings {
 		// CR/LF header injection, no invisible pasted characters).
 		$submitted_token  = isset( $input['api_token'] ) ? (string) preg_replace( '/[^\x21-\x7E]/', '', (string) $input['api_token'] ) : '';
 		$out['api_token'] = '' !== $submitted_token ? $submitted_token : (string) $current['api_token'];
+		if ( self::token_is_from_constant() ) {
+			$out['api_token'] = ''; // The constant is the token: keep no copy in the database.
+		}
 
 		$out['order_meta_key']    = isset( $input['order_meta_key'] ) ? sanitize_text_field( (string) $input['order_meta_key'] ) : $current['order_meta_key'];
 		$out['order_meta_key']    = '' !== $out['order_meta_key'] ? $out['order_meta_key'] : '_order_number';
@@ -122,6 +130,18 @@ final class Pennylane_Sync_Settings {
 
 		// Checkbox: absent from the POST when unchecked.
 		$out['finalize_drafts'] = ! empty( $input['finalize_drafts'] );
+
+		$mode                    = isset( $input['invoice_creation'] ) ? sanitize_key( (string) $input['invoice_creation'] ) : (string) $current['invoice_creation'];
+		$out['invoice_creation'] = 'plugin' === $mode ? 'plugin' : 'pennylane';
+		// Start date of the automatic creation: set when the mode is turned on,
+		// kept while it stays on, cleared when it is turned off.
+		if ( 'plugin' !== $out['invoice_creation'] ) {
+			$out['auto_create_since'] = 0;
+		} elseif ( 'plugin' === $current['invoice_creation'] && (int) $current['auto_create_since'] > 0 ) {
+			$out['auto_create_since'] = (int) $current['auto_create_since'];
+		} else {
+			$out['auto_create_since'] = time();
+		}
 
 		return $out;
 	}

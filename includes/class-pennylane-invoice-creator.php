@@ -9,15 +9,19 @@
  * accounting entry.
  *
  * Guard rails:
- * - Manual only (button + browser confirmation), never from cron.
+ * - Started by a confirmed button (one order or a dashboard batch), or, when
+ *   the plugin is set to create invoices, by Pennylane_Sync_Auto_Creator once
+ *   the order is paid (ADR 0014). Never by the matching cron.
  * - The order must be paid.
  * - Never a second invoice: an exact `external_reference eq` lookup runs just
  *   before creating, and a short per-order lock stops double clicks.
- * - Customer: reused when an existing Pennylane customer has the billing
- *   email AND the order's name (company, or first + last name); an email
- *   known under another name aborts, since the billing email is typed by the
- *   buyer. Otherwise created (company when the order has a company name,
- *   individual otherwise). Needs `customers:all` for that.
+ * - Customer: the one bound to the WooCommerce account (user meta) when
+ *   there is one. Otherwise an existing Pennylane customer with the billing
+ *   email AND the order's name is reused only from the manual button (a
+ *   manager confirms), then bound to the account; the automatic creation
+ *   refuses, since email and name are typed by the buyer. An email known
+ *   under another name aborts. Otherwise created (company when the order has
+ *   a company name, individual otherwise) and bound. Needs `customers:all`.
  * - Lines mirror the order: one per product (price excl. tax, after
  *   discounts), shipping and fees; VAT code from the WooCommerce tax rate.
  *   An unmapped rate aborts: better no invoice than a wrong VAT.
@@ -31,6 +35,9 @@ defined( 'ABSPATH' ) || exit;
 
 final class Pennylane_Sync_Invoice_Creator {
 
+	/** User meta: id of the Pennylane customer bound to a WooCommerce account. */
+	const USER_META_CUSTOMER = '_pennylane_customer_id';
+
 	/** WooCommerce rate (%) => Pennylane vat_rate code (France). */
 	const VAT_CODES = array(
 		'20'  => 'FR_200',
@@ -42,9 +49,11 @@ final class Pennylane_Sync_Invoice_Creator {
 	);
 
 	/**
+	 * @param bool $automatic True when started by the automatic creation
+	 *                        (order note wording only).
 	 * @return array<string,mixed>|WP_Error The created draft invoice payload.
 	 */
-	public static function create_for_order( \WC_Order $order, Pennylane_Sync_Api_Client $client ) {
+	public static function create_for_order( \WC_Order $order, Pennylane_Sync_Api_Client $client, bool $automatic = false ) {
 		if ( ! $order->is_paid() ) {
 			return new WP_Error( 'pennylane_unpaid', __( 'Order not paid in WooCommerce: creation refused.', 'heave-invoice-manager-for-pennylane' ) );
 		}
@@ -59,7 +68,7 @@ final class Pennylane_Sync_Invoice_Creator {
 		}
 		set_transient( $lock, 1, 2 * MINUTE_IN_SECONDS );
 
-		$result = self::create( $order, $client, $reference );
+		$result = self::create( $order, $client, $reference, $automatic );
 
 		delete_transient( $lock );
 		return $result;
@@ -68,7 +77,7 @@ final class Pennylane_Sync_Invoice_Creator {
 	/**
 	 * @return array<string,mixed>|WP_Error
 	 */
-	private static function create( \WC_Order $order, Pennylane_Sync_Api_Client $client, string $reference ) {
+	private static function create( \WC_Order $order, Pennylane_Sync_Api_Client $client, string $reference, bool $automatic ) {
 		// 1. Never a duplicate: exact lookup right before creating.
 		$existing = $client->get(
 			'/customer_invoices',
@@ -93,7 +102,7 @@ final class Pennylane_Sync_Invoice_Creator {
 		}
 
 		// 3. Customer.
-		$customer = self::customer( $order, $client );
+		$customer = self::customer( $order, $client, $automatic );
 		if ( is_wp_error( $customer ) ) {
 			return $customer;
 		}
@@ -126,16 +135,31 @@ final class Pennylane_Sync_Invoice_Creator {
 			return new WP_Error( 'pennylane_create_empty', __( 'Unexpected Pennylane response after creation: check in Pennylane before trying again.', 'heave-invoice-manager-for-pennylane' ) );
 		}
 
-		$user = wp_get_current_user();
-		$order->add_order_note(
-			sprintf(
-				/* translators: 1: admin display name, 2: Pennylane customer name. */
-				__( 'Draft invoice created in Pennylane by %1$s for the customer “%2$s” (to review, then finalize).', 'heave-invoice-manager-for-pennylane' ),
-				$user && $user->exists() ? $user->display_name : __( 'an administrator', 'heave-invoice-manager-for-pennylane' ),
-				$customer['name']
-			)
-		);
+		if ( $automatic ) {
+			$order->add_order_note(
+				sprintf(
+					/* translators: %s: Pennylane customer name. */
+					__( 'Draft invoice created automatically in Pennylane for the customer “%s” (order paid).', 'heave-invoice-manager-for-pennylane' ),
+					$customer['name']
+				)
+			);
+		} else {
+			$user = wp_get_current_user();
+			$order->add_order_note(
+				sprintf(
+					/* translators: 1: admin display name, 2: Pennylane customer name. */
+					__( 'Draft invoice created in Pennylane by %1$s for the customer “%2$s” (to review, then finalize).', 'heave-invoice-manager-for-pennylane' ),
+					$user && $user->exists() ? $user->display_name : __( 'an administrator', 'heave-invoice-manager-for-pennylane' ),
+					$customer['name']
+				)
+			);
+		}
 
+		// The echo may omit fields the finalizer relies on: carry them over.
+		$result += array(
+			'draft'              => true,
+			'external_reference' => $reference,
+		);
 		$result['isp_customer_name'] = $customer['name'];
 		return $result;
 	}
@@ -250,14 +274,42 @@ final class Pennylane_Sync_Invoice_Creator {
 	}
 
 	/**
-	 * Pennylane customer for the order: an existing customer with the billing
-	 * email and the same name is reused, otherwise one is created. The email
-	 * is typed by the buyer at checkout, so an email alone never selects a
-	 * customer: one known under another name aborts.
+	 * Pennylane customer for the order.
 	 *
+	 * Email and name are typed by the buyer at checkout, so neither proves that
+	 * the order belongs to an existing Pennylane customer: a buyer who knows
+	 * another customer's email and name could otherwise have their order
+	 * invoiced on that customer's record. The binding that counts is the one
+	 * the plugin recorded on the WooCommerce account (user meta): it is written
+	 * when the plugin creates the customer, or when a shop manager confirms the
+	 * reuse by creating the invoice from the order screen.
+	 *
+	 * - Account already bound to a Pennylane customer: that customer, no lookup.
+	 * - Existing customer with the billing email and the same name: reused
+	 *   only from the manual button ($automatic false), and bound to the account.
+	 *   The automatic creation refuses and asks for that confirmation.
+	 * - Email known under another name: aborts.
+	 * - Otherwise the customer is created (and bound to the account).
+	 *
+	 * @param bool $automatic True when started by the automatic creation (no
+	 *                        manager behind the action).
 	 * @return array{id:int,name:string}|WP_Error
 	 */
-	private static function customer( \WC_Order $order, Pennylane_Sync_Api_Client $client ) {
+	private static function customer( \WC_Order $order, Pennylane_Sync_Api_Client $client, bool $automatic ) {
+		$user_id = (int) $order->get_customer_id();
+		$bound   = $user_id > 0 ? (int) get_user_meta( $user_id, self::USER_META_CUSTOMER, true ) : 0;
+		if ( $bound > 0 ) {
+			$known = $client->get( '/customers/' . $bound );
+			if ( ! is_wp_error( $known ) && is_array( $known ) && (int) ( $known['id'] ?? 0 ) === $bound ) {
+				return array(
+					'id'   => $bound,
+					'name' => self::customer_label( $known ),
+				);
+			}
+			// Customer deleted or merged in Pennylane: forget the binding.
+			delete_user_meta( $user_id, self::USER_META_CUSTOMER );
+		}
+
 		$email = sanitize_email( (string) $order->get_billing_email() );
 		if ( '' !== $email ) {
 			$found = $client->get(
@@ -276,9 +328,21 @@ final class Pennylane_Sync_Invoice_Creator {
 					continue;
 				}
 				if ( self::same_customer( $customer, $order ) ) {
+					$label = self::customer_label( $customer );
+					if ( $automatic ) {
+						return new WP_Error(
+							'pennylane_customer_unbound',
+							sprintf(
+								/* translators: %s: name of the existing Pennylane customer. */
+								__( 'A Pennylane customer with this email and name already exists (“%s”) but has never been linked to this WooCommerce account. Check it is the same customer, then create the invoice from the “Pennylane invoice” box to confirm.', 'heave-invoice-manager-for-pennylane' ),
+								'' !== $label ? $label : __( 'no name', 'heave-invoice-manager-for-pennylane' )
+							)
+						);
+					}
+					self::bind_customer( $user_id, (int) $customer['id'] );
 					return array(
 						'id'   => (int) $customer['id'],
-						'name' => self::customer_label( $customer ),
+						'name' => $label,
 					);
 				}
 				$other = $other ?? $customer;
@@ -301,11 +365,22 @@ final class Pennylane_Sync_Invoice_Creator {
 		if ( is_wp_error( $created ) ) {
 			return $created;
 		}
+		self::bind_customer( $user_id, $created );
 		$company = trim( (string) $order->get_billing_company() );
 		return array(
 			'id'   => $created,
 			'name' => '' !== $company ? $company : trim( $order->get_billing_first_name() . ' ' . $order->get_billing_last_name() ),
 		);
+	}
+
+	/**
+	 * Remember which Pennylane customer belongs to a WooCommerce account.
+	 * Guest orders (no account) cannot be bound.
+	 */
+	private static function bind_customer( int $user_id, int $customer_id ): void {
+		if ( $user_id > 0 && $customer_id > 0 ) {
+			update_user_meta( $user_id, self::USER_META_CUSTOMER, $customer_id );
+		}
 	}
 
 	/**
@@ -409,7 +484,9 @@ final class Pennylane_Sync_Invoice_Creator {
 
 	/**
 	 * Turn an API error into an actionable message: scope for 401/403,
-	 * Pennylane's own detail otherwise.
+	 * Pennylane's own detail otherwise. The error data (HTTP status) is kept:
+	 * the automatic creation uses it to tell a temporary failure from a
+	 * definitive one.
 	 */
 	private static function explain( WP_Error $error, string $what, string $scope ): WP_Error {
 		$data   = $error->get_error_data();
@@ -422,6 +499,6 @@ final class Pennylane_Sync_Invoice_Creator {
 			);
 		}
 		$detail = is_array( $data ) ? (string) ( $data['detail'] ?? '' ) : '';
-		return new WP_Error( $error->get_error_code(), $what . ': ' . ( '' !== $detail ? '“' . $detail . '”' : $error->get_error_message() ) );
+		return new WP_Error( $error->get_error_code(), $what . ': ' . ( '' !== $detail ? '“' . $detail . '”' : $error->get_error_message() ), $data );
 	}
 }

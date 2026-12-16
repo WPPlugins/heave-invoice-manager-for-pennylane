@@ -116,7 +116,7 @@ final class Pennylane_Sync_Controls {
 		wp_mail(
 			$email,
 			/* translators: %s: order number. */
-			sprintf( __( '[Heave Invoice Manager for Pennylane] VAT anomaly on order #%s', 'heave-invoice-manager-for-pennylane' ), $order->get_order_number() ),
+			sprintf( __( '[Invoice Manager for Pennylane] VAT anomaly on order #%s', 'heave-invoice-manager-for-pennylane' ), $order->get_order_number() ),
 			sprintf(
 				/* translators: 1: order number, 2: anomalies, 3: amounts, 4: edit link. */
 				__( "Order #%1\$s has a VAT anomaly:\n\n- %2\$s\n\n%3\$s\n\nOrder: %4\$s\n\nFix the order (or the WooCommerce tax settings) before invoicing.", 'heave-invoice-manager-for-pennylane' ),

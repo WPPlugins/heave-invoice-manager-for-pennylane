@@ -2,7 +2,7 @@
 /**
  * Plugin Name:          Heave Invoice Manager for Pennylane
  * Description:          Connects WooCommerce to Pennylane: customers download their invoices from “My account”, invoices are matched to orders automatically, and VAT or payment anomalies are detected.
- * Version:              1.0.1
+ * Version:              1.1.0
  * Requires at least:    6.6
  * Requires PHP:         8.1
  * Requires Plugins:     woocommerce
@@ -64,7 +64,7 @@ if ( $pennylane_sync_legacy_active() ) {
 				return;
 			}
 			echo '<div class="notice notice-warning"><p>';
-			echo esc_html__( 'Heave Invoice Manager for Pennylane replaces an older version of this plugin (“Pennylane Sync” or “Invoice Sync for Pennylane”): deactivate it to finish switching. Do not delete it from the Plugins screen, as that would erase the shared settings. Your settings and order data are kept.', 'heave-invoice-manager-for-pennylane' );
+			echo esc_html__( 'Invoice Manager for Pennylane replaces an older version of this plugin (“Pennylane Sync” or “Invoice Sync for Pennylane”): deactivate it to finish switching. Do not delete it from the Plugins screen, as that would erase the shared settings. Your settings and order data are kept.', 'heave-invoice-manager-for-pennylane' );
 			echo '</p></div>';
 		}
 	);
@@ -72,7 +72,7 @@ if ( $pennylane_sync_legacy_active() ) {
 }
 unset( $pennylane_sync_legacy_active );
 
-define( 'PENNYLANE_SYNC_VERSION', '1.0.1' );
+define( 'PENNYLANE_SYNC_VERSION', '1.1.0' );
 define( 'PENNYLANE_SYNC_FILE', __FILE__ );
 define( 'PENNYLANE_SYNC_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PENNYLANE_SYNC_CRON_HOOK', 'pennylane_sync_cron' );
@@ -89,6 +89,7 @@ require_once PENNYLANE_SYNC_DIR . 'includes/class-pennylane-download.php';
 require_once PENNYLANE_SYNC_DIR . 'includes/class-pennylane-email.php';
 require_once PENNYLANE_SYNC_DIR . 'includes/class-pennylane-finalizer.php';
 require_once PENNYLANE_SYNC_DIR . 'includes/class-pennylane-invoice-creator.php';
+require_once PENNYLANE_SYNC_DIR . 'includes/class-pennylane-auto-creator.php';
 require_once PENNYLANE_SYNC_DIR . 'includes/class-pennylane-vat-checker.php';
 require_once PENNYLANE_SYNC_DIR . 'includes/class-pennylane-controls.php';
 require_once PENNYLANE_SYNC_DIR . 'includes/class-pennylane-admin-page.php';
@@ -103,7 +104,7 @@ add_filter(
 	static function ( array $schedules ): array {
 		$schedules[ PENNYLANE_SYNC_SCHEDULE ] = array(
 			'interval' => 20 * MINUTE_IN_SECONDS,
-			'display'  => __( 'Every 20 minutes (Heave Invoice Manager for Pennylane)', 'heave-invoice-manager-for-pennylane' ),
+			'display'  => __( 'Every 20 minutes (Invoice Manager for Pennylane)', 'heave-invoice-manager-for-pennylane' ),
 		);
 		return $schedules;
 	}
@@ -130,6 +131,9 @@ register_activation_hook(
 	static function () {
 		Pennylane_Sync_Plugin::schedule_events();
 		Pennylane_Sync_Storage::ensure_protected();
+		// The settings hold the API token: keep them out of the autoloaded options.
+		add_option( Pennylane_Sync_Settings::OPTION, array(), '', false );
+		wp_set_option_autoload( Pennylane_Sync_Settings::OPTION, false );
 	}
 );
 
@@ -143,5 +147,7 @@ register_deactivation_hook(
 		// Legacy cleanup: 0.6.0 scheduled deferred invoice emails as single
 		// events on this hook. Harmless if none exist.
 		wp_unschedule_hook( 'pennylane_sync_invoice_linked' );
+		// Queued automatic invoice creations (ADR 0014).
+		Pennylane_Sync_Auto_Creator::unschedule_all();
 	}
 );

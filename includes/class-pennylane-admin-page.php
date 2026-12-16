@@ -29,7 +29,7 @@ final class Pennylane_Sync_Admin_Page {
 	public function add_menu(): void {
 		$this->hook = (string) add_submenu_page(
 			'woocommerce',
-			__( 'Heave Invoice Manager for Pennylane', 'heave-invoice-manager-for-pennylane' ),
+			__( 'Invoice Manager for Pennylane', 'heave-invoice-manager-for-pennylane' ),
 			__( 'Pennylane', 'heave-invoice-manager-for-pennylane' ),
 			'manage_woocommerce',
 			self::SLUG,
@@ -115,7 +115,7 @@ final class Pennylane_Sync_Admin_Page {
 			return;
 		}
 		$content = '<p>' . esc_html__( 'This store uses Pennylane (pennylane.com) for invoicing. Order data needed to issue and match invoices — order number and amounts, and, when an invoice is created from the store, the customer\'s name, email address and billing address — is sent to Pennylane. Invoice PDFs are retrieved from Pennylane and may be emailed to the customer. Paid invoices are kept by Pennylane for the legal retention period.', 'heave-invoice-manager-for-pennylane' ) . '</p>';
-		wp_add_privacy_policy_content( __( 'Heave Invoice Manager for Pennylane', 'heave-invoice-manager-for-pennylane' ), wp_kses_post( $content ) );
+		wp_add_privacy_policy_content( __( 'Invoice Manager for Pennylane', 'heave-invoice-manager-for-pennylane' ), wp_kses_post( $content ) );
 	}
 
 	// --- Page ---------------------------------------------------------------
@@ -134,8 +134,8 @@ final class Pennylane_Sync_Admin_Page {
 		?>
 		<div class="wrap isp-wrap">
 			<div class="isp-header">
-				<h1><?php esc_html_e( 'Heave Invoice Manager for Pennylane', 'heave-invoice-manager-for-pennylane' ); ?></h1>
-				<div class="isp-status"><?php $this->render_status(); ?></div>
+				<h1><?php esc_html_e( 'Invoice Manager for Pennylane', 'heave-invoice-manager-for-pennylane' ); ?></h1>
+				<div class="isp-status"><?php $this->render_status(); $this->render_email_status(); ?></div>
 			</div>
 			<nav class="nav-tab-wrapper" aria-label="<?php esc_attr_e( 'Sections', 'heave-invoice-manager-for-pennylane' ); ?>">
 				<?php foreach ( $labels as $key => $label ) : ?>
@@ -181,6 +181,19 @@ final class Pennylane_Sync_Admin_Page {
 		);
 		$ok = 'ok' === $state['last_status'];
 		echo '<span class="isp-badge isp-badge--' . ( $ok ? 'ok' : 'err' ) . '">' . esc_html( $ok ? $ago : $ago . ' — ' . __( 'error', 'heave-invoice-manager-for-pennylane' ) ) . '</span>';
+	}
+
+	/**
+	 * Reminds that the customer invoice email is off (it is opt-in). Reads the
+	 * WooCommerce email option directly to avoid loading the mailer on each page.
+	 */
+	private function render_email_status(): void {
+		$settings = get_option( 'woocommerce_pennylane_invoice_settings', array() );
+		if ( is_array( $settings ) && isset( $settings['enabled'] ) && 'yes' === $settings['enabled'] ) {
+			return;
+		}
+		$url = admin_url( 'admin.php?page=wc-settings&tab=email&section=pennylane_invoice' );
+		echo '<a class="isp-badge isp-badge--warn" href="' . esc_url( $url ) . '">' . esc_html__( 'Invoice email to customers is off', 'heave-invoice-manager-for-pennylane' ) . '</a>';
 	}
 
 	private function render_dashboard(): void {
@@ -336,10 +349,32 @@ final class Pennylane_Sync_Admin_Page {
 				<h2><?php esc_html_e( 'Invoices', 'heave-invoice-manager-for-pennylane' ); ?></h2>
 				<table class="form-table" role="presentation">
 					<tr>
+						<th scope="row"><?php esc_html_e( 'Invoice creation', 'heave-invoice-manager-for-pennylane' ); ?></th>
+						<td>
+							<fieldset>
+								<legend class="screen-reader-text"><?php esc_html_e( 'Invoice creation', 'heave-invoice-manager-for-pennylane' ); ?></legend>
+								<label><input type="radio" name="<?php echo esc_attr( $o ); ?>[invoice_creation]" value="pennylane" <?php checked( 'plugin' !== $settings['invoice_creation'] ); ?> /> <?php esc_html_e( 'Pennylane’s WooCommerce connection creates my invoices', 'heave-invoice-manager-for-pennylane' ); ?></label><br />
+								<label><input type="radio" name="<?php echo esc_attr( $o ); ?>[invoice_creation]" value="plugin" <?php checked( 'plugin' === $settings['invoice_creation'] ); ?> /> <?php esc_html_e( 'This plugin creates a draft invoice when an order is paid', 'heave-invoice-manager-for-pennylane' ); ?></label>
+							</fieldset>
+							<p class="description"><?php esc_html_e( 'Choose only one: if both create invoices, every order gets two. With the plugin, only orders created after you turn it on are concerned: use the dashboard to create invoices for older orders. Needs write access to customer invoices and customers.', 'heave-invoice-manager-for-pennylane' ); ?></p>
+							<?php if ( 'plugin' === $settings['invoice_creation'] && (int) $settings['auto_create_since'] > 0 ) : ?>
+								<p class="description">
+									<?php
+									printf(
+										/* translators: %s: date and time. */
+										esc_html__( 'Automatic creation on since %s.', 'heave-invoice-manager-for-pennylane' ),
+										esc_html( wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), (int) $settings['auto_create_since'] ) )
+									);
+									?>
+								</p>
+							<?php endif; ?>
+						</td>
+					</tr>
+					<tr>
 						<th scope="row"><?php esc_html_e( 'Draft finalization', 'heave-invoice-manager-for-pennylane' ); ?></th>
 						<td>
 							<label><input type="checkbox" name="<?php echo esc_attr( $o ); ?>[finalize_drafts]" value="1" <?php checked( ! empty( $settings['finalize_drafts'] ) ); ?> /> <?php esc_html_e( 'Automatically finalize the draft invoice once its WooCommerce order is paid', 'heave-invoice-manager-for-pennylane' ); ?></label>
-							<p class="description"><?php esc_html_e( 'Unchecked: drafts are finalized by hand, with a confirmation, from the order screen or the dashboard. Checked: the background sync finalizes them too. Only for paid orders; finalizing is irreversible (final invoice number). Recording the payment stays manual in Pennylane.', 'heave-invoice-manager-for-pennylane' ); ?></p>
+							<p class="description"><?php esc_html_e( 'Unchecked: drafts are finalized by hand, with a confirmation, from the order screen or the dashboard. Checked: the background sync finalizes them too, and a draft created automatically by the plugin is finalized right away. Only for paid orders; finalizing is irreversible (final invoice number). Recording the payment stays manual in Pennylane.', 'heave-invoice-manager-for-pennylane' ); ?></p>
 						</td>
 					</tr>
 					<tr>
@@ -437,6 +472,10 @@ final class Pennylane_Sync_Admin_Page {
 				'btnLinkAll'         => __( 'Link all (%s)', 'heave-invoice-manager-for-pennylane' ),
 				/* translators: %s: number of drafts. */
 				'btnFinalizeAll'     => __( 'Finalize drafts (%s)', 'heave-invoice-manager-for-pennylane' ),
+				/* translators: %s: number of orders. */
+				'btnCreateAll'       => __( 'Create drafts (%s)', 'heave-invoice-manager-for-pennylane' ),
+				/* translators: %s: number of orders. */
+				'confirmCreateAll'   => __( 'Create DRAFT invoices in Pennylane for %s paid order(s) without invoice? They are created one by one; each draft stays to be reviewed, then finalized.', 'heave-invoice-manager-for-pennylane' ),
 				/* translators: %s: number of drafts. */
 				'skippedDrafts'      => __( '%s draft(s) left out of the batch (different or unknown amount): finalize them one by one.', 'heave-invoice-manager-for-pennylane' ),
 				'tilesOrders'        => __( 'Orders', 'heave-invoice-manager-for-pennylane' ),

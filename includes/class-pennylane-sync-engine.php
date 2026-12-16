@@ -423,7 +423,7 @@ final class Pennylane_Sync_Engine {
 		if ( ! is_email( $email ) ) {
 			return;
 		}
-		$subject = __( '[Heave Invoice Manager for Pennylane] Repeated sync failures', 'heave-invoice-manager-for-pennylane' );
+		$subject = __( '[Invoice Manager for Pennylane] Repeated sync failures', 'heave-invoice-manager-for-pennylane' );
 		$body    = sprintf(
 			/* translators: 1: failure count, 2: error message. */
 			__( "Pennylane sync failed %1\$d times in a row.\n\nLast error: %2\$s\n\nCheck the API token and the Pennylane status.", 'heave-invoice-manager-for-pennylane' ),

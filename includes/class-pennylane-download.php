@@ -54,7 +54,7 @@ final class Pennylane_Sync_Download {
 		check_admin_referer( self::ACTION . '_' . $order_id );
 
 		$order = wc_get_order( $order_id );
-		if ( ! $order ) {
+		if ( ! $order instanceof \WC_Order ) { // Also rejects refunds, which have no customer.
 			wp_die( esc_html__( 'Order not found.', 'heave-invoice-manager-for-pennylane' ), '', array( 'response' => 404 ) );
 		}
 

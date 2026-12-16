@@ -2,7 +2,8 @@
  * Invoice Sync for Pennylane — « Dashboard » tab.
  *
  * Lists the orders of a period with their Pennylane invoice state, then lets
- * the shop manager link, create (draft) or finalize invoices.
+ * the shop manager link, create (draft) or finalize invoices, one by one or
+ * in batch.
  * Data: ISPDashboard = { fetchNonce, actions: { fetch, create }, i18n }.
  */
 ( function () {
@@ -54,6 +55,11 @@
 		return Math.abs( r.plamount - r.raw ) >= 0.01;
 	}
 
+	// Paid order with no invoice at all in Pennylane: a draft can be created.
+	function creatable( r ) {
+		return ! r.linked && r.paid && 'absent' === r.state;
+	}
+
 	// Batch finalization only for drafts whose amount is VERIFIED identical.
 	function bulkFinalizable( r ) {
 		return finalizable( r ) && false === mismatch( r );
@@ -80,7 +86,8 @@
 	function cellInvoice( r ) {
 		switch ( r.state ) {
 			case 'absent':
-				return r.paid ? A.badge( '✗ ' + t.stAbsent, 'err' ) : A.badge( t.stAbsentUnpaid );
+				return ( r.paid ? A.badge( '✗ ' + t.stAbsent, 'err' ) : A.badge( t.stAbsentUnpaid ) )
+					+ ( r.auto ? '<br><small class="isp-text-err">' + A.esc( r.auto ) + '</small>' : '' );
 			case 'noref':
 				return A.badge( t.stNoref, 'err' );
 			case 'draft':
@@ -113,7 +120,7 @@
 		if ( linkable( r ) ) {
 			return '<button type="button" class="button button-small isp-do-fetch">' + A.esc( t.btnFetch ) + '</button><span class="isp-msg"></span>';
 		}
-		if ( 'absent' === r.state && r.paid ) {
+		if ( creatable( r ) ) {
 			return '<button type="button" class="button button-small isp-do-create">' + A.esc( t.btnCreate ) + '</button><span class="isp-msg"></span>';
 		}
 		if ( 'draft' === r.state && ! r.paid ) {
@@ -132,9 +139,13 @@
 
 	function updateActions() {
 		const nLink = rows.filter( linkable ).length;
+		const nCreate = rows.filter( creatable ).length;
 		const nFinal = rows.filter( bulkFinalizable ).length;
 		const nSkip = rows.filter( finalizable ).length - nFinal;
 		let html = '';
+		if ( nCreate ) {
+			html += '<button type="button" class="button" id="isp-dash-create-all">' + A.esc( A.sprintf( t.btnCreateAll, nCreate ) ) + '</button>';
+		}
 		if ( nLink ) {
 			html += '<button type="button" class="button" id="isp-dash-link-all">' + A.esc( A.sprintf( t.btnLinkAll, nLink ) ) + '</button>';
 		}
@@ -149,11 +160,11 @@
 
 	function summarize() {
 		const count = function ( fn ) { return rows.filter( fn ).length; };
-		let html = A.tile( rows.length, t.tilesOrders, 'info' );
+		let html = A.tile( rows.length, t.tilesOrders );
 		html += A.tile( count( function ( r ) { return r.paid && 'absent' === r.state; } ), t.tilesNoInvoice, 'err' );
 		html += A.tile( count( function ( r ) { return 'draft' === r.state; } ), t.tilesDrafts, 'warn' );
-		html += A.tile( count( linkable ), t.tilesToLink, 'info' );
-		html += A.tile( count( function ( r ) { return 'paid' === r.state; } ), t.tilesPaid, 'ok' );
+		html += A.tile( count( linkable ), t.tilesToLink );
+		html += A.tile( count( function ( r ) { return 'paid' === r.state; } ), t.tilesPaid );
 		const noref = count( function ( r ) { return 'noref' === r.state; } );
 		if ( noref ) {
 			html += A.tile( noref, t.tilesNoRef, 'err' );
@@ -272,8 +283,35 @@
 		} );
 	}
 
+	// Create a DRAFT for one paid order without invoice (confirmed beforehand).
+	function createDraft( id, done ) {
+		const row = rows.find( function ( r ) { return r.id === id; } );
+		const tr = result.querySelector( 'tr[data-order="' + id + '"]' );
+		A.post( cfg.actions.create, { _ajax_nonce: cfg.fetchNonce, order_id: id }, function ( res ) {
+			const ok = !! ( res && res.success );
+			if ( ok && row ) {
+				row.auto = '';
+				applyState( row, { state: 'draft', number: '', amount: res.data.raw_amount, currency: res.data.currency, date: TODAY } );
+				updateRow( row );
+			} else if ( ! ok && tr ) {
+				const m = tr.querySelector( '.isp-msg' );
+				if ( m ) {
+					m.textContent = '⚠ ' + A.errorOf( res );
+				}
+				const b = tr.querySelector( 'button' );
+				if ( b ) {
+					b.disabled = false;
+				}
+			}
+			updateActions();
+			summarize();
+			done( ok );
+		} );
+	}
+
 	// Sequential with a pause: stays under the Pennylane rate limit.
-	function runSequence( ids, finalize, button ) {
+	// action( id, done ) handles one order.
+	function runSequence( ids, action, button ) {
 		button.disabled = true;
 		( function next( i ) {
 			if ( i >= ids.length ) {
@@ -291,7 +329,7 @@
 					m.textContent = '…';
 				}
 			}
-			recover( ids[ i ], finalize, function () {
+			action( ids[ i ], function () {
 				setTimeout( function () { next( i + 1 ); }, 400 );
 			} );
 		}( 0 ) );
@@ -387,17 +425,7 @@
 			}
 			btn.disabled = true;
 			msg.textContent = '…';
-			A.post( cfg.actions.create, { _ajax_nonce: cfg.fetchNonce, order_id: id }, function ( res ) {
-				if ( res && res.success ) {
-					applyState( row, { state: 'draft', number: '', amount: res.data.raw_amount, currency: res.data.currency, date: TODAY } );
-					updateRow( row );
-					updateActions();
-					summarize();
-					return;
-				}
-				msg.textContent = '⚠ ' + A.errorOf( res );
-				btn.disabled = false;
-			} );
+			createDraft( id, function () {} );
 			return;
 		}
 
@@ -422,8 +450,17 @@
 	} );
 
 	actionsEl.addEventListener( 'click', function ( ev ) {
+		const link = function ( id, done ) { recover( id, false, done ); };
+		const finalize = function ( id, done ) { recover( id, true, done ); };
 		if ( 'isp-dash-link-all' === ev.target.id ) {
-			runSequence( rows.filter( linkable ).map( function ( r ) { return r.id; } ), false, ev.target );
+			runSequence( rows.filter( linkable ).map( function ( r ) { return r.id; } ), link, ev.target );
+			return;
+		}
+		if ( 'isp-dash-create-all' === ev.target.id ) {
+			const batch = rows.filter( creatable );
+			if ( window.confirm( A.sprintf( t.confirmCreateAll, batch.length ) + '\n\n' + t.createDetails ) ) {
+				runSequence( batch.map( function ( r ) { return r.id; } ), createDraft, ev.target );
+			}
 			return;
 		}
 		if ( 'isp-dash-final-all' === ev.target.id ) {
@@ -434,7 +471,7 @@
 				q += '\n' + A.sprintf( t.redateAll, nOld, A.date( TODAY ) );
 			}
 			if ( window.confirm( q + '\n\n' + t.irreversible ) ) {
-				runSequence( batch.map( function ( r ) { return r.id; } ), true, ev.target );
+				runSequence( batch.map( function ( r ) { return r.id; } ), finalize, ev.target );
 			}
 		}
 	} );

@@ -39,7 +39,6 @@
 	border-radius: 8px;
 	padding: 20px 24px;
 	margin: 0 0 20px;
-	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
 .isp-card > h2 {
@@ -105,8 +104,7 @@
 
 .isp-tile {
 	border: 1px solid #dcdcde;
-	border-left-width: 4px;
-	border-radius: 6px;
+	border-radius: 4px;
 	padding: 10px 14px;
 	background: #fff;
 }
@@ -125,20 +123,13 @@
 	font-size: 12px;
 }
 
-.isp-tile--ok {
-	border-left-color: #00a32a;
+/* Only a figure that needs attention is colored. */
+.isp-tile--warn .isp-tile__value {
+	color: #7d5600;
 }
 
-.isp-tile--warn {
-	border-left-color: #dba617;
-}
-
-.isp-tile--err {
-	border-left-color: #d63638;
-}
-
-.isp-tile--info {
-	border-left-color: #2271b1;
+.isp-tile--err .isp-tile__value {
+	color: #b32d2e;
 }
 
 /* Badges --------------------------------------------------------------- */
@@ -152,6 +143,15 @@
 	white-space: nowrap;
 	background: #f0f0f1;
 	color: #50575e;
+}
+
+a.isp-badge {
+	text-decoration: none;
+}
+
+a.isp-badge:hover,
+a.isp-badge:focus {
+	text-decoration: underline;
 }
 
 .isp-badge--ok {

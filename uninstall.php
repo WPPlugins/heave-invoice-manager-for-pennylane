@@ -21,6 +21,9 @@ delete_option( 'pennylane_sync_controls' );
 // Settings of the « Facture Pennylane » WC_Email (stored by WooCommerce).
 delete_option( 'woocommerce_pennylane_invoice_settings' );
 
+// Binding between WooCommerce accounts and Pennylane customers (user meta).
+delete_metadata( 'user', 0, '_pennylane_customer_id', '', true );
+
 // Transients: cached public PDF links (pennylane_pdf_url_*) and creation
 // locks (pennylane_creating_*). Short-lived, but a public invoice link must
 // not outlive the plugin.

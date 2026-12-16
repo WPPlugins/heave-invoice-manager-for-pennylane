@@ -36,6 +36,8 @@ final class Pennylane_Sync_Plugin {
 		( new Pennylane_Sync_Email() )->init();
 		// Same: the VAT real-time alert fires at checkout (front end).
 		( new Pennylane_Sync_Controls() )->init();
+		// Same: payments are confirmed on the front end, by webhooks or cron.
+		( new Pennylane_Sync_Auto_Creator() )->init();
 
 		if ( is_admin() ) {
 			( new Pennylane_Sync_Admin_Page() )->init();
@@ -109,6 +111,9 @@ final class Pennylane_Sync_Plugin {
 
 		// Refresh the storage protection files on every upgrade.
 		Pennylane_Sync_Storage::ensure_protected();
+
+		// 1.1.0: the settings (API token) are no longer autoloaded on every request.
+		wp_set_option_autoload( Pennylane_Sync_Settings::OPTION, false );
 
 		update_option( self::DB_VERSION_OPTION, PENNYLANE_SYNC_VERSION, false );
 	}
@@ -224,6 +229,7 @@ final class Pennylane_Sync_Plugin {
 				'ref'     => Pennylane_Sync_Order_Matcher::reference_for_order( $order ),
 				'raw'     => (float) $order->get_total(),
 				'cur'     => strtoupper( (string) $order->get_currency() ),
+				'auto'    => Pennylane_Sync_Auto_Creator::status_message( $order ),
 			);
 		}
 
@@ -481,7 +487,7 @@ final class Pennylane_Sync_Plugin {
 				'order_id'       => $order->get_id(),
 				'order_number'   => $order->get_order_number(), // Composed (WebToffee-filtered) number.
 				'configured_key' => $configured,
-				'configured_val' => (string) $order->get_meta( $configured ),
+				'configured_val' => self::is_secret_meta( $configured ) ? __( '(masked)', 'heave-invoice-manager-for-pennylane' ) : (string) $order->get_meta( $configured ),
 				'meta'           => $rows,
 			)
 		);

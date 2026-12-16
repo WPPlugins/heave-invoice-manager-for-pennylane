@@ -75,6 +75,10 @@
 	}
 
 	function tile( value, label, variant ) {
+		// A zero is not a problem: keep it neutral.
+		if ( 0 === value ) {
+			variant = '';
+		}
 		return '<div class="isp-tile' + ( variant ? ' isp-tile--' + variant : '' ) + '">'
 			+ '<span class="isp-tile__value">' + esc( value ) + '</span>'
 			+ '<span class="isp-tile__label">' + esc( label ) + '</span></div>';
